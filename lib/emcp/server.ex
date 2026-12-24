@@ -86,7 +86,6 @@ defmodule EMCP.Server do
     error_response(nil, @invalid_request, "Invalid Request")
   end
 
-  # Only `resources/read` learns what handled it while running, because templates are tried in turn.
   defp dispatch(server, conn, "resources/read", id, params) do
     handle_read_resource(server, conn, id, params)
   end
