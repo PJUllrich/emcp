@@ -31,6 +31,7 @@ defmodule EMCP.MixProject do
   defp deps do
     [
       {:plug, "~> 1.16"},
+      {:telemetry, "~> 0.4.3 or ~> 1.0"},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
       {:quokka, "~> 2.12", only: [:dev, :test], runtime: false},
       {:bandit, "~> 1.0", only: :test}

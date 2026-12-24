@@ -226,6 +226,53 @@ forward "/", EMCP.Transport.StreamableHTTP,
 
 But be warned that without proper HTTP request routing, this might irritate your user since most LLM clients (e.g. Claude Code) don't recreate expired or unknown MCP sessions during an ongoing conversation and require the user to start a new conversation to reconnect. This is inconvenient to the user who loses the conversation context, but hey! - it's MCP-spec compliant!
 
+## Telemetry
+
+EMCP runs every JSON-RPC request in a [`:telemetry`](https://hexdocs.pm/telemetry) span, which emits:
+
+- `[:emcp, :request, :start]`
+- `[:emcp, :request, :stop]`, with a `duration` measurement in native time units
+- `[:emcp, :request, :exception]`, when a callback raises, with a `duration` measurement and the usual `kind`, `reason` and `stacktrace` metadata
+
+Every event has this metadata:
+
+- `:server`: the server's name
+- `:method`: the JSON-RPC method as the client sent it, e.g. `"resources/read"`
+- `:conn`: the `Plug.Conn`, or `nil` when using STDIO
+- `:tool`, `:prompt` or `:resource`: the registered tool name, prompt name or static resource URI that was requested. It's left out if the request didn't name a registered one.
+
+The stop event adds:
+
+- `:status`: `:ok` or `:error`. A tool that returns `EMCP.Tool.error/1` counts as an error.
+- `:error_code`: the JSON-RPC error code, if the response was a JSON-RPC error
+- `:resource_template`: the `uri_template` of the resource template that handled the request
+
+Arguments, response content and the URIs passed to resource templates aren't added to the metadata. `:conn` can still hold the request body, so don't log the whole thing.
+
+For example, to log which resources clients read:
+
+```elixir
+:telemetry.attach(
+  "log-mcp-resources",
+  [:emcp, :request, :stop],
+  &MyApp.MCPLogger.handle_event/4,
+  nil
+)
+
+defmodule MyApp.MCPLogger do
+  require Logger
+
+  def handle_event(_event, %{duration: duration}, %{method: "resources/read"} = metadata, _config) do
+    resource = metadata[:resource] || metadata[:resource_template] || "unknown"
+    ms = System.convert_time_unit(duration, :native, :millisecond)
+
+    Logger.info("MCP read #{resource} status=#{metadata.status} duration=#{ms}ms")
+  end
+
+  def handle_event(_event, _measurements, _metadata, _config), do: :ok
+end
+```
+
 ## STDIO Transport
 
 For local development or CLI tools, you can use the STDIO transport instead. It reads JSON-RPC messages from stdin and writes responses to stdout.
