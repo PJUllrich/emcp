@@ -70,9 +70,9 @@ defmodule EMCP.Server do
       )
 
     :telemetry.span([:emcp, :request], metadata, fn ->
-      {response, template_metadata} = dispatch(server, conn, method, id, params)
+      {response, handler_metadata} = dispatch(server, conn, method, id, params)
 
-      {response, metadata |> Map.merge(template_metadata) |> Map.merge(outcome(response))}
+      {response, metadata |> Map.merge(handler_metadata) |> Map.merge(outcome(response))}
     end)
   end
 
@@ -105,10 +105,16 @@ defmodule EMCP.Server do
         other -> error_response(id, @method_not_found, "Method not found: #{other}")
       end
 
-    {response, %{}}
+    pop_error_kind(response)
   end
 
   ## Telemetry metadata
+
+  defp pop_error_kind(%{"result" => %{error_kind: kind} = result} = response) do
+    {%{response | "result" => Map.delete(result, :error_kind)}, %{error_kind: kind}}
+  end
+
+  defp pop_error_kind(response), do: {response, %{}}
 
   # Reports registered names only, so clients can't put arbitrary values in the metadata.
   defp target_metadata(server, "tools/call", %{"name" => name})

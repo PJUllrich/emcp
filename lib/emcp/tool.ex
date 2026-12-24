@@ -76,6 +76,18 @@ defmodule EMCP.Tool do
     %{"content" => message, "isError" => true}
   end
 
+  @doc """
+  Like `error/1`, but also classifies the error for telemetry.
+
+  The server reports `kind` as `:error_kind` in the `[:emcp, :request, :stop]`
+  metadata and removes it from the response, so clients never see it.
+
+      EMCP.Tool.error("Project not found", :not_found)
+  """
+  def error(message, kind) when is_atom(kind) do
+    message |> error() |> Map.put(:error_kind, kind)
+  end
+
   def to_map(module) do
     base = %{
       "name" => module.name(),

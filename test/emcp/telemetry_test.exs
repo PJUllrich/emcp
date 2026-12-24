@@ -15,6 +15,7 @@ defmodule EMCP.TelemetryTest do
     def input_schema, do: %{type: :object, properties: %{}, required: []}
 
     @impl EMCP.Tool
+    def call(_conn, %{"kind" => "not_found"}), do: EMCP.Tool.error("nope", :not_found)
     def call(_conn, _args), do: EMCP.Tool.error("nope")
   end
 
@@ -166,6 +167,21 @@ defmodule EMCP.TelemetryTest do
       metadata = stop_metadata(ref)
       assert %{status: :error, tool: "failing"} = metadata
       refute Map.has_key?(metadata, :error_code)
+      refute Map.has_key?(metadata, :error_kind)
+    end
+
+    test "reports a tool's error kind without sending it to the client", %{
+      server: server,
+      ref: ref
+    } do
+      response =
+        request(server, "tools/call", %{
+          "name" => "failing",
+          "arguments" => %{"kind" => "not_found"}
+        })
+
+      assert response["result"] == EMCP.Tool.error("nope")
+      assert %{status: :error, tool: "failing", error_kind: :not_found} = stop_metadata(ref)
     end
 
     test "names a tool that rejects its arguments", %{server: server, ref: ref} do

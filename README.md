@@ -84,6 +84,8 @@ defmodule MyApp.Tools.Echo do
 
   # Return errors with:
   # EMCP.Tool.error("something went wrong")
+  # or classify them for telemetry with:
+  # EMCP.Tool.error("something went wrong", :not_found)
 end
 ```
 
@@ -245,9 +247,16 @@ The stop event adds:
 
 - `:status`: `:ok` or `:error`. A tool that returns `EMCP.Tool.error/1` counts as an error.
 - `:error_code`: the JSON-RPC error code, if the response was a JSON-RPC error
+- `:error_kind`: the error kind a tool provided, if any
 - `:resource_template`: the `uri_template` of the resource template that handled the request
 
 Arguments, response content and the URIs passed to resource templates aren't added to the metadata. `:conn` can still hold the request body, so don't log the whole thing.
+
+Tools can classify their errors by passing a kind to `EMCP.Tool.error/2`. The kind is added to the telemetry metadata and never sent to the client:
+
+```elixir
+EMCP.Tool.error("Project not found", :not_found)
+```
 
 For example, to log which resources clients read:
 
