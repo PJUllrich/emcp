@@ -61,18 +61,19 @@ defmodule EMCP.Server do
        ) do
     Logger.debug("Received request method=#{method} id=#{id}")
 
-    case method do
-      "initialize" -> handle_initialize(server, id)
-      "ping" -> handle_ping(id)
-      "tools/list" -> handle_list_tools(server, id)
-      "tools/call" -> handle_call_tool(server, conn, id, request["params"])
-      "prompts/list" -> handle_list_prompts(server, id)
-      "prompts/get" -> handle_get_prompt(server, conn, id, request["params"])
-      "resources/list" -> handle_list_resources(server, id)
-      "resources/read" -> handle_read_resource(server, conn, id, request["params"])
-      "resources/templates/list" -> handle_list_resource_templates(server, id)
-      other -> error_response(id, @method_not_found, "Method not found: #{other}")
-    end
+    params = request["params"]
+
+    metadata =
+      Map.merge(
+        %{server: server.name, method: method, conn: conn},
+        target_metadata(server, method, params)
+      )
+
+    :telemetry.span([:emcp, :request], metadata, fn ->
+      {response, handler_metadata} = dispatch(server, conn, method, id, params)
+
+      {response, metadata |> Map.merge(handler_metadata) |> Map.merge(outcome(response))}
+    end)
   end
 
   defp handle_request(_server, _conn, %{"jsonrpc" => "2.0", "method" => method}) do
@@ -84,6 +85,51 @@ defmodule EMCP.Server do
     Logger.error("Received invalid request")
     error_response(nil, @invalid_request, "Invalid Request")
   end
+
+  defp dispatch(server, conn, "resources/read", id, params) do
+    handle_read_resource(server, conn, id, params)
+  end
+
+  defp dispatch(server, conn, method, id, params) do
+    response =
+      case method do
+        "initialize" -> handle_initialize(server, id)
+        "ping" -> handle_ping(id)
+        "tools/list" -> handle_list_tools(server, id)
+        "tools/call" -> handle_call_tool(server, conn, id, params)
+        "prompts/list" -> handle_list_prompts(server, id)
+        "prompts/get" -> handle_get_prompt(server, conn, id, params)
+        "resources/list" -> handle_list_resources(server, id)
+        "resources/templates/list" -> handle_list_resource_templates(server, id)
+        other -> error_response(id, @method_not_found, "Method not found: #{other}")
+      end
+
+    pop_error_kind(response)
+  end
+
+  ## Telemetry metadata
+
+  defp pop_error_kind(%{"result" => %{error_kind: kind} = result} = response) do
+    {%{response | "result" => Map.delete(result, :error_kind)}, %{error_kind: kind}}
+  end
+
+  defp pop_error_kind(response), do: {response, %{}}
+
+  # Reports registered names only, so clients can't put arbitrary values in the metadata.
+  defp target_metadata(server, "tools/call", %{"name" => name})
+       when is_map_key(server.tools, name), do: %{tool: name}
+
+  defp target_metadata(server, "prompts/get", %{"name" => name})
+       when is_map_key(server.prompts, name), do: %{prompt: name}
+
+  defp target_metadata(server, "resources/read", %{"uri" => uri})
+       when is_map_key(server.resources, uri), do: %{resource: uri}
+
+  defp target_metadata(_server, _method, _params), do: %{}
+
+  defp outcome(%{"error" => %{"code" => code}}), do: %{status: :error, error_code: code}
+  defp outcome(%{"result" => %{"isError" => true}}), do: %{status: :error}
+  defp outcome(_response), do: %{status: :ok}
 
   ## Handler functions
 
@@ -169,10 +215,8 @@ defmodule EMCP.Server do
   defp handle_read_resource(server, conn, request_id, %{"uri" => uri}) do
     case Map.fetch(server.resources, uri) do
       {:ok, module} ->
-        result_or_error(
-          request_id,
-          {:ok, %{"contents" => EMCP.Resource.to_contents(module, conn)}}
-        )
+        contents = EMCP.Resource.to_contents(module, conn)
+        {result_or_error(request_id, {:ok, %{"contents" => contents}}), %{}}
 
       :error ->
         try_resource_templates(server.resource_templates, conn, request_id, uri)
@@ -185,14 +229,16 @@ defmodule EMCP.Server do
   end
 
   defp try_resource_templates([], _conn, request_id, uri) do
-    result_or_error(request_id, {:error, @invalid_params, "Resource not found: #{uri}"})
+    {result_or_error(request_id, {:error, @invalid_params, "Resource not found: #{uri}"}), %{}}
   end
 
   defp try_resource_templates([template | rest], conn, request_id, uri) do
     case template.read(conn, uri) do
       {:ok, text} ->
         contents = EMCP.ResourceTemplate.to_contents(template, uri, text)
-        result_or_error(request_id, {:ok, %{"contents" => contents}})
+
+        {result_or_error(request_id, {:ok, %{"contents" => contents}}),
+         %{resource_template: template.uri_template()}}
 
       {:error, _} ->
         try_resource_templates(rest, conn, request_id, uri)
